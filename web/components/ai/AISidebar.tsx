@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { Send, Loader2, X, Bot, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import ReactMarkdown from 'react-markdown'
 
 interface Message {
@@ -14,6 +13,7 @@ interface Message {
 interface AISidebarProps {
   boardId: string | null
   onClose: () => void
+  initialPrompt?: string | null
 }
 
 const SUGGESTIONS = [
@@ -22,7 +22,7 @@ const SUGGESTIONS = [
   'What ideas am I working on?',
 ]
 
-export default function AISidebar({ boardId, onClose }: AISidebarProps) {
+export default function AISidebar({ boardId, onClose, initialPrompt }: AISidebarProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -33,15 +33,21 @@ export default function AISidebar({ boardId, onClose }: AISidebarProps) {
 
   const messagesUrl = boardId ? `/api/ai/messages?board_id=${boardId}` : '/api/ai/messages'
 
-  // Load persisted history
+  // Load persisted history, then auto-send initialPrompt if provided
   useEffect(() => {
     setLoadingHistory(true)
     fetch(messagesUrl)
       .then((r) => r.ok ? r.json() : [])
-      .then((data: Message[]) => setMessages(data))
+      .then((data: Message[]) => {
+        setMessages(data)
+        if (initialPrompt) {
+          sendText(initialPrompt, data)
+        }
+      })
       .catch(() => setMessages([]))
       .finally(() => setLoadingHistory(false))
-  }, [messagesUrl])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messagesUrl, initialPrompt])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -55,15 +61,16 @@ export default function AISidebar({ boardId, onClose }: AISidebarProps) {
     }).catch(() => {})
   }
 
-  const send = useCallback(async () => {
-    const text = input.trim()
+  const sendText = useCallback(async (text: string, baseMessages?: Message[]) => {
     if (!text || loading) return
     setInput('')
     setError(null)
 
+    const base = baseMessages ?? messages
     const userMsg: Message = { role: 'user', content: text }
-    const newMessages = [...messages, userMsg]
+    const newMessages = [...base, userMsg]
     setMessages(newMessages)
+    await persistMessage(userMsg)
     await persistMessage(userMsg)
 
     setLoading(true)
@@ -116,7 +123,9 @@ export default function AISidebar({ boardId, onClose }: AISidebarProps) {
       abortRef.current = null
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [input, loading, messages, boardId])
+  }, [loading, messages, boardId])
+
+  const send = useCallback(() => sendText(input.trim()), [sendText, input])
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -227,13 +236,18 @@ export default function AISidebar({ boardId, onClose }: AISidebarProps) {
       {/* Input */}
       <div className="px-3 pb-3 pt-2 border-t border-gray-100 shrink-0">
         <div className="flex gap-2 items-end">
-          <Textarea
+          <textarea
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value)
+              e.target.style.height = 'auto'
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Ask about your saves... (Enter to send)"
             rows={1}
-            className="resize-none text-sm min-h-0"
+            className="flex-1 resize-none text-sm rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 outline-none focus:border-blue-300 focus:bg-white placeholder-gray-400 overflow-y-auto transition-colors"
+            style={{ minHeight: '36px', maxHeight: '160px' }}
           />
           <Button
             onClick={send}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { createApiClient as createClient } from '@/lib/supabase/server'
 import { mistral, embedText, buildItemContext } from '@/lib/mistral'
 
 export async function POST(req: NextRequest) {

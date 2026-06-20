@@ -9,18 +9,20 @@
   },
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "tabs",
+    "*://localhost/*"
   ],
   "browser_action": {
-    "default_popup": "popup/popup.html",
+    "default_popup": "popup.html",
     "default_title": "Save to Canvy",
     "default_icon": {
-      "16": "icons/icon16.png",
+      "16": "icons/icon48.png",
       "48": "icons/icon48.png"
     }
   },
   "background": {
-    "scripts": ["background/background.js"],
+    "scripts": ["background.js"],
     "persistent": false
   },
   "content_security_policy": "script-src 'self'; object-src 'self'"

@@ -9,11 +9,14 @@ import ReactFlow, {
   addEdge,
   useNodesState,
   useEdgesState,
+  useReactFlow,
+  ReactFlowProvider,
   type Node,
   type Edge,
   type Connection,
   type NodeTypes,
   type EdgeTypes,
+  type NodeMouseHandler,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 
@@ -23,6 +26,10 @@ import BookCard from './nodes/BookCard'
 import PlaceCard from './nodes/PlaceCard'
 import LabeledEdge from './edges/LabeledEdge'
 import QuickAddModal, { type ItemType } from '@/components/capture/QuickAddModal'
+import NodeContextMenu from './NodeContextMenu'
+import SearchBar from './SearchBar'
+import SuggestConnectionsModal from './SuggestConnectionsModal'
+import { Download, Sparkles } from 'lucide-react'
 
 const nodeTypes: NodeTypes = {
   link: LinkCard,
@@ -59,6 +66,16 @@ interface DbEdge {
 
 interface CanvasBoardProps {
   boardId: string | null
+  onAIPrompt?: (prompt: string) => void
+  onOpenAI?: () => void
+}
+
+interface ContextMenu {
+  x: number
+  y: number
+  nodeId: string
+  nodeType: string
+  nodeTitle: string
 }
 
 function dbItemToNode(item: DbItem, onDelete: (id: string) => void): Node {
@@ -79,19 +96,22 @@ function dbItemToNode(item: DbItem, onDelete: (id: string) => void): Node {
   }
 }
 
-export default function CanvasBoard({ boardId }: CanvasBoardProps) {
+function CanvasBoardInner({ boardId, onAIPrompt, onOpenAI }: CanvasBoardProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
   const [showAdd, setShowAdd] = useState(false)
   const [addPosition, setAddPosition] = useState({ x: 200, y: 200 })
+  const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [showSuggest, setShowSuggest] = useState(false)
   const handleDeleteRef = useRef<(id: string) => void>(() => {})
+  const { setCenter } = useReactFlow()
 
   const handleDelete = useCallback(async (id: string) => {
     setNodes((nds) => nds.filter((n) => n.id !== id))
     await fetch(`/api/items/${id}`, { method: 'DELETE' })
   }, [setNodes])
 
-  // Keep ref in sync so Realtime callback always has current version
   useEffect(() => { handleDeleteRef.current = handleDelete }, [handleDelete])
 
   const handleEdgeDelete = useCallback(async (id: string) => {
@@ -125,22 +145,23 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
     load()
   }, [boardId, handleDelete, handleEdgeDelete, setNodes, setEdges])
 
-  // Realtime — live-add items inserted from extension or other tabs
+  // Realtime
   useEffect(() => {
     const supabase = createClient()
     let channel: ReturnType<typeof supabase.channel> | null = null
+    let cancelled = false
 
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) return
-      const filterStr = boardId
-        ? `board_id=eq.${boardId}`
-        : `user_id=eq.${user.id}`
+    async function subscribe() {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user || cancelled) return
 
-      channel = supabase
-        .channel(`items:${boardId ?? 'all'}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'items', filter: filterStr },
+      const insertFilter = boardId ? `board_id=eq.${boardId}` : `user_id=eq.${user.id}`
+      const deleteFilter = `user_id=eq.${user.id}`
+
+      channel = supabase.channel(`items:${boardId ?? 'all'}`)
+      channel
+        .on('postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'items', filter: insertFilter },
           (payload) => {
             const item = payload.new as DbItem
             setNodes((nds) => {
@@ -149,17 +170,17 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
             })
           }
         )
-        .on(
-          'postgres_changes',
-          { event: 'DELETE', schema: 'public', table: 'items', filter: `user_id=eq.${user.id}` },
+        .on('postgres_changes',
+          { event: 'DELETE', schema: 'public', table: 'items', filter: deleteFilter },
           (payload) => {
             setNodes((nds) => nds.filter((n) => n.id !== payload.old.id))
           }
         )
         .subscribe()
-    })
+    }
 
-    return () => { channel?.unsubscribe() }
+    subscribe()
+    return () => { cancelled = true; channel?.unsubscribe() }
   }, [boardId, setNodes])
 
   const onConnect = useCallback(
@@ -219,6 +240,72 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
     setShowAdd(true)
   }, [])
 
+  const onNodeContextMenu: NodeMouseHandler = useCallback((e, node) => {
+    e.preventDefault()
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      nodeId: node.id,
+      nodeType: node.type ?? 'link',
+      nodeTitle: (node.data as { title?: string }).title ?? '',
+    })
+  }, [])
+
+  async function handleSuggestAccept(sourceId: string, targetId: string) {
+    const tempId = `temp-${Date.now()}`
+    setEdges((eds) =>
+      addEdge({ source: sourceId, target: targetId, id: tempId, type: 'default', data: { onDelete: handleEdgeDelete } }, eds)
+    )
+    const res = await fetch('/api/edges', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ board_id: boardId, source_id: sourceId, target_id: targetId }),
+    })
+    if (res.ok) {
+      const saved = await res.json()
+      setEdges((eds) =>
+        eds.map((e) => e.id === tempId ? { ...e, id: saved.id, data: { label: saved.label, onDelete: handleEdgeDelete } } : e)
+      )
+    }
+  }
+
+  function handleSummarize(id: string, title: string) {
+    onOpenAI?.()
+    onAIPrompt?.(`Summarize this item for me: "${title}" (item id: ${id})`)
+  }
+
+  function handleExpand(id: string, title: string) {
+    onOpenAI?.()
+    onAIPrompt?.(`Help me develop and expand on this idea: "${title}"`)
+  }
+
+  async function handleExport() {
+    setExporting(true)
+    try {
+      const { toPng } = await import('html-to-image')
+      const el = document.querySelector('.react-flow__viewport') as HTMLElement
+      if (!el) return
+      const dataUrl = await toPng(el, { backgroundColor: '#f9fafb', pixelRatio: 2 })
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = `canvy-board-${Date.now()}.png`
+      a.click()
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  function handleSearchSelect(id: string) {
+    const node = nodes.find((n) => n.id === id)
+    if (node) {
+      setCenter(node.position.x + 140, node.position.y + 80, { zoom: 1.2, duration: 600 })
+      // Briefly highlight the node
+      setNodes((nds) =>
+        nds.map((n) => n.id === id ? { ...n, selected: true } : { ...n, selected: false })
+      )
+    }
+  }
+
   async function handleAdd(item: {
     type: ItemType
     title: string
@@ -240,7 +327,6 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
     const newItem: DbItem = await res.json()
     setNodes((nds) => [...nds, dbItemToNode(newItem, handleDelete)])
 
-    // Generate embedding async (best-effort)
     const embedText = [item.title, item.description, item.url].filter(Boolean).join(' ')
     if (embedText) {
       fetch('/api/ai/embed', {
@@ -252,7 +338,7 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
   }
 
   return (
-    <div className="w-full h-full" onDoubleClick={onDoubleClick}>
+    <div className="w-full h-full relative" onDoubleClick={onDoubleClick}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -262,6 +348,8 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
         onNodesDelete={onNodesDelete}
         onEdgesDelete={onEdgesDelete}
         onNodeDragStop={onNodeDragStop}
+        onNodeContextMenu={onNodeContextMenu}
+        onPaneClick={() => setContextMenu(null)}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         fitView
@@ -274,13 +362,31 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
         <MiniMap />
       </ReactFlow>
 
-      <QuickAddModal
-        open={showAdd}
-        onClose={() => setShowAdd(false)}
-        onAdd={handleAdd}
-        defaultPosition={addPosition}
-      />
+      {/* Toolbar overlay */}
+      <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2">
+        <SearchBar onSelect={handleSearchSelect} />
+        <button
+          onClick={() => setShowSuggest(true)}
+          className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:border-purple-300 hover:text-purple-600 shadow-sm transition-colors"
+          title="AI connection suggestions"
+        >
+          <Sparkles size={14} />
+          Suggest
+        </button>
+      </div>
 
+      {/* Export button */}
+      <button
+        onClick={handleExport}
+        disabled={exporting}
+        className="absolute top-4 right-4 z-10 bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:border-gray-300 hover:bg-gray-50 flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
+        title="Export board as PNG"
+      >
+        <Download size={14} />
+        {exporting ? 'Exporting…' : 'Export'}
+      </button>
+
+      {/* Add button */}
       <button
         onClick={() => {
           setAddPosition({ x: 200 + Math.random() * 300, y: 200 + Math.random() * 200 })
@@ -291,6 +397,43 @@ export default function CanvasBoard({ boardId }: CanvasBoardProps) {
       >
         +
       </button>
+
+      <QuickAddModal
+        open={showAdd}
+        onClose={() => setShowAdd(false)}
+        onAdd={handleAdd}
+        defaultPosition={addPosition}
+      />
+
+      {showSuggest && (
+        <SuggestConnectionsModal
+          boardId={boardId}
+          onAccept={handleSuggestAccept}
+          onClose={() => setShowSuggest(false)}
+        />
+      )}
+
+      {contextMenu && (
+        <NodeContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          nodeId={contextMenu.nodeId}
+          nodeType={contextMenu.nodeType}
+          nodeTitle={contextMenu.nodeTitle}
+          onClose={() => setContextMenu(null)}
+          onDelete={handleDelete}
+          onSummarize={handleSummarize}
+          onExpand={handleExpand}
+        />
+      )}
     </div>
+  )
+}
+
+export default function CanvasBoard(props: CanvasBoardProps) {
+  return (
+    <ReactFlowProvider>
+      <CanvasBoardInner {...props} />
+    </ReactFlowProvider>
   )
 }

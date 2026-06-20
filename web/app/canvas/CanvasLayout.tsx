@@ -7,6 +7,7 @@ import { Plus, Layout, Bot } from 'lucide-react'
 import AISidebar from '@/components/ai/AISidebar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import MobileItemList from '@/components/canvas/MobileItemList'
 import {
   Dialog,
   DialogContent,
@@ -31,6 +32,7 @@ export default function CanvasLayout({ boards: initialBoards, activeBoardId }: C
   const [newBoardName, setNewBoardName] = useState('')
   const [creating, setCreating] = useState(false)
   const [showAI, setShowAI] = useState(false)
+  const [aiPrompt, setAIPrompt] = useState<string | null>(null)
 
   async function createBoard(e: React.FormEvent) {
     e.preventDefault()
@@ -101,14 +103,30 @@ export default function CanvasLayout({ boards: initialBoards, activeBoardId }: C
         </button>
       </header>
 
-      {/* Canvas + AI sidebar */}
-      <div className="flex-1 flex overflow-hidden relative">
+      {/* Canvas + AI sidebar — hidden on mobile */}
+      <div className="flex-1 flex overflow-hidden relative hidden md:flex">
         <div className="flex-1 relative">
-          <CanvasBoard boardId={activeBoardId} />
+          <CanvasBoard
+            boardId={activeBoardId}
+            onOpenAI={() => setShowAI(true)}
+            onAIPrompt={(p) => { setAIPrompt(p); setShowAI(true) }}
+          />
         </div>
         {showAI && (
-          <AISidebar boardId={activeBoardId} onClose={() => setShowAI(false)} />
+          <AISidebar
+            boardId={activeBoardId}
+            onClose={() => { setShowAI(false); setAIPrompt(null) }}
+            initialPrompt={aiPrompt}
+          />
         )}
+      </div>
+
+      {/* Mobile: scrollable read-only card list */}
+      <div className="flex-1 flex flex-col overflow-hidden bg-gray-50 md:hidden">
+        <div className="px-4 py-2 border-b border-gray-100 bg-white">
+          <p className="text-xs text-gray-400">Read-only on mobile · open on desktop to edit</p>
+        </div>
+        <MobileItemList boardId={activeBoardId} />
       </div>
 
       {/* New board dialog */}

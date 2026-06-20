@@ -1,0 +1,29 @@
+# Markdown files
+*.md
+
+# Extensions
+chrome-extension/
+canvy/
+
+# Migrations
+scripts/
+
+# Node
+web/node_modules/
+node_modules/
+
+# Next.js
+web/.next/
+web/out/
+
+# Environment
+.env
+.env.local
+.env*.local
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Logs
+*.log

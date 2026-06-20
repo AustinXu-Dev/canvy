@@ -11,7 +11,7 @@
   <div id="state-auth" class="state hidden">
     <div class="icon">🔒</div>
     <p class="heading">Not logged in</p>
-    <p class="subtext">Open Canvy in Safari and sign in first.</p>
+    <p class="subtext">Open Canvy in Chrome and sign in first.</p>
     <button id="btn-open-app" class="btn btn-primary">Open Canvy</button>
     <button id="btn-settings" class="btn btn-ghost">Settings</button>
   </div>
@@ -31,6 +31,13 @@
 
     <div id="preview-image-wrap" class="preview-image hidden">
       <img id="preview-image" src="" alt="" />
+    </div>
+
+    <div class="type-selector">
+      <button class="type-btn active" data-type="link">🔗 Link</button>
+      <button class="type-btn" data-type="idea">💡 Idea</button>
+      <button class="type-btn" data-type="book">📖 Book</button>
+      <button class="type-btn" data-type="place">📍 Place</button>
     </div>
 
     <div class="form-group">

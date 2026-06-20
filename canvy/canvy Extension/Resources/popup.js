@@ -13,6 +13,16 @@ function showState(name) {
   })
 }
 
+// Type selector
+let selectedType = 'link'
+document.querySelectorAll('.type-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.type-btn').forEach(b => b.classList.remove('active'))
+    btn.classList.add('active')
+    selectedType = btn.dataset.type
+  })
+})
+
 // Elements
 const inputTitle = document.getElementById('input-title')
 const inputNote = document.getElementById('input-note')
@@ -90,6 +100,7 @@ btnSave.addEventListener('click', async () => {
     title: title || currentTab?.url,
     note: inputNote.value.trim() || null,
     board_id: boardId,
+    item_type: selectedType,
   })
 
   if (response.error === 'not_logged_in') {

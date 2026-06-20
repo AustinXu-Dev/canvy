@@ -1,6 +1,3 @@
-// Chrome doesn't expose browser.* — shim it
-if (typeof browser === 'undefined') var browser = chrome
-
 // State elements
 const states = {
   loading: document.getElementById('state-loading'),
@@ -16,6 +13,16 @@ function showState(name) {
   })
 }
 
+// Type selector
+let selectedType = 'link'
+document.querySelectorAll('.type-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.type-btn').forEach(b => b.classList.remove('active'))
+    btn.classList.add('active')
+    selectedType = btn.dataset.type
+  })
+})
+
 // Elements
 const inputTitle = document.getElementById('input-title')
 const inputNote = document.getElementById('input-note')
@@ -28,33 +35,44 @@ const inputHost = document.getElementById('input-host')
 
 let currentTab = null
 
+function sendMsg(msg) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(msg, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve({ error: 'extension_error' })
+        } else {
+          resolve(response ?? { error: 'no_response' })
+        }
+      })
+    } catch {
+      resolve({ error: 'extension_error' })
+    }
+  })
+}
+
 // Init
 async function init() {
   showState('loading')
 
-  // Get current tab info
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-  currentTab = tab
+  try {
+    // Get current tab info
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    currentTab = tab
 
-  // Load boards — this also checks auth
-  const response = await browser.runtime.sendMessage({ type: 'GET_BOARDS' })
+    // Load boards — this also checks auth
+    const response = await sendMsg({ type: 'GET_BOARDS' })
 
-  if (response.error === 'not_logged_in' || response.error === 'network_error') {
-    showState('auth')
-    return
-  }
-
-  if (response.error) {
-    showState('auth')
-    return
-  }
+    if (!response || response.error) {
+      showState('auth')
+      return
+    }
 
   // Populate form
   inputTitle.value = tab.title || ''
 
   if (tab.favIconUrl && !tab.favIconUrl.startsWith('chrome')) {
-    // Try to show favicon as a small preview hint — actual OG image comes from unfurl
-    previewImg.src = `/api/proxy-image?url=${encodeURIComponent(tab.favIconUrl)}`
+    previewImg.src = tab.favIconUrl
   }
 
   // Populate boards
@@ -68,12 +86,15 @@ async function init() {
   })
 
   // Restore last used board
-  browser.storage.local.get('last_board_id', ({ last_board_id }) => {
+  chrome.storage.local.get('last_board_id', ({ last_board_id }) => {
     if (last_board_id) selectBoard.value = last_board_id
   })
 
-  showState('main')
-  inputTitle.focus()
+    showState('main')
+    inputTitle.focus()
+  } catch {
+    showState('auth')
+  }
 }
 
 // Save button
@@ -85,14 +106,15 @@ btnSave.addEventListener('click', async () => {
   btnSave.textContent = 'Saving…'
 
   const boardId = selectBoard.value || null
-  if (boardId) browser.storage.local.set({ last_board_id: boardId })
+  if (boardId) chrome.storage.local.set({ last_board_id: boardId })
 
-  const response = await browser.runtime.sendMessage({
+  const response = await sendMsg({
     type: 'SAVE_ITEM',
     url: currentTab?.url || null,
     title: title || currentTab?.url,
     note: inputNote.value.trim() || null,
     board_id: boardId,
+    item_type: selectedType,
   })
 
   if (response.error === 'not_logged_in') {
@@ -118,8 +140,8 @@ document.addEventListener('keydown', (e) => {
 
 // Auth state buttons
 document.getElementById('btn-open-app').addEventListener('click', async () => {
-  const { host } = await browser.runtime.sendMessage({ type: 'GET_HOST' })
-  browser.tabs.create({ url: host })
+  const { host } = await sendMsg({ type: 'GET_HOST' })
+  chrome.tabs.create({ url: host })
   window.close()
 })
 
@@ -132,13 +154,13 @@ document.getElementById('btn-back').addEventListener('click', () => showState('m
 document.getElementById('btn-save-settings').addEventListener('click', async () => {
   const host = inputHost.value.trim().replace(/\/$/, '')
   if (!host) return
-  await browser.runtime.sendMessage({ type: 'SET_HOST', host })
+  await sendMsg({ type: 'SET_HOST', host })
   showState('loading')
   await init()
 })
 
 async function openSettings() {
-  const { host } = await browser.runtime.sendMessage({ type: 'GET_HOST' })
+  const { host } = await sendMsg({ type: 'GET_HOST' })
   inputHost.value = host
   showState('settings')
 }
@@ -146,6 +168,8 @@ async function openSettings() {
 // Save another
 document.getElementById('btn-save-another').addEventListener('click', () => {
   inputNote.value = ''
+  selectedType = 'link'
+  document.querySelectorAll('.type-btn').forEach((b, i) => b.classList.toggle('active', i === 0))
   showState('main')
 })
 

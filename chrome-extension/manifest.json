@@ -10,7 +10,12 @@
   },
   "permissions": [
     "activeTab",
-    "storage"
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "*://localhost/*",
+    "*://127.0.0.1/*"
   ],
   "action": {
     "default_popup": "popup/popup.html",
@@ -21,7 +26,13 @@
     }
   },
   "background": {
-    "service_worker": "background/background.js",
-    "type": "module"
-  }
+    "service_worker": "background/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://localhost/*", "*://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
 }
